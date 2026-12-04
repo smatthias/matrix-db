@@ -117,7 +117,7 @@ def import_file(connection, dataset_id, path, *, format, batch_size=500, job_id=
                             duplicates+=1
                     except (ValueError,TypeError,OverflowError) as error:
                         rejected+=1
-                        # Keep record position and reason; do not copy raw source records into job logs.
+                        # Record the position and first line of the validation error.
                         reason=str(error).split('\n')[0][:1000]
                         connection.execute('INSERT INTO matrix_db.import_rejections(job_id,record_number,reason) VALUES (%s,%s,%s)',
                                            (job_id,number,reason))

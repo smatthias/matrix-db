@@ -24,37 +24,41 @@ jobs:
       - run: python -c "from matrix_db.provider_ingestion import load_sources; assert len(load_sources('examples/providers.json')) == 5"
   postgres:
     runs-on: ubuntu-latest
-    services:
-      db:
-        image: postgis/postgis:16-3.4
-        env:
-          POSTGRES_USER: matrix
-          POSTGRES_PASSWORD: ci-only-disposable
-          POSTGRES_DB: matrix_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U matrix -d matrix_test"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 20
     env:
-      MATRIX_DB_TEST_DATABASE_URL: postgresql://matrix:ci-only-disposable@localhost:5432/matrix_test
-      MATRIX_DB_DATABASE_URL: postgresql://matrix:ci-only-disposable@localhost:5432/matrix_test
       MATRIX_DB_ARRAY_ROOT: /tmp/matrix-db-arrays
-      MATRIX_DB_API_KEYS: '[{"token":"matrix-ci-admin-token-not-for-production","subject":"ci","role":"admin"}]'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Start PostGIS with a per-run password
+        run: |
+          password=$(openssl rand -hex 24)
+          echo "::add-mask::$password"
+          export POSTGRES_PASSWORD="$password"
+          docker run --detach --name matrix-db-ci \
+            --publish 127.0.0.1:5432:5432 \
+            --env POSTGRES_USER=matrix --env POSTGRES_DB=matrix_test \
+            --env POSTGRES_PASSWORD postgis/postgis:16-3.4
+          for attempt in $(seq 1 30); do
+            if docker exec matrix-db-ci pg_isready -h 127.0.0.1 -U matrix -d matrix_test; then
+              {
+                echo "PGPASSWORD=$password"
+                echo "MATRIX_DB_TEST_DATABASE_URL=postgresql://matrix@127.0.0.1:5432/matrix_test"
+                echo "MATRIX_DB_DATABASE_URL=postgresql://matrix@127.0.0.1:5432/matrix_test"
+              } >> "$GITHUB_ENV"
+              exit 0
+            fi
+            sleep 2
+          done
+          exit 1
       - run: python -m pip install -e .
       - run: python -m unittest discover -s tests -v
       - run: matrix-db db-migrate
       - run: matrix-db db-ready
       - run: matrix-db db-seed examples/weather.json
       - run: matrix-db db-inspect demo-weather
-      - run: docker restart ${{ job.services.db.id }}
+      - run: docker restart matrix-db-ci
       - name: Wait for restarted database
         run: |
           for attempt in $(seq 1 30); do

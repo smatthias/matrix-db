@@ -140,7 +140,13 @@ jobs:
           node-version: '22'
       - run: npm ci --prefix clients/typescript --ignore-scripts
       - run: npm test --prefix clients/typescript
-      - run: python scripts/api_smoke.py
+      - name: Run live API smoke tests
+        run: |
+          token=$(openssl rand -hex 24)
+          echo "::add-mask::$token"
+          export MATRIX_DB_API_KEYS
+          MATRIX_DB_API_KEYS=$(printf '[{"token":"%s","subject":"ci","role":"admin"}]' "$token")
+          python scripts/api_smoke.py
       - name: Synthetic query baseline
         run: python scripts/benchmark.py > /tmp/matrix-benchmark.json
       - uses: actions/upload-artifact@v4
